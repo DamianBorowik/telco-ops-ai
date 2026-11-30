@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TelcoOps AI 2.0 – System Wsparcia Projektowego FTTH</title>
+
+  <!-- Leaflet (interaktywna mapa GIS OpenStreetMap) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Chart.js (wykresy analityczne) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273549;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --green: #22c55e;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); line-height: 1.5; }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge { background: rgba(56, 189, 248, 0.15); color: var(--accent); padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+
+    main { max-width: 1280px; margin: 24px auto; padding: 0 20px 60px; }
+
+    .tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
+    .tab-btn {
+      background: transparent; border: none; color: var(--muted);
+      padding: 11px 18px; cursor: pointer; font-size: 0.95rem; font-weight: 600;
+      border-bottom: 2px solid transparent; transition: 0.15s;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+    @media (max-width: 900px) { .grid-2, .grid-4 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 { font-size: 1.05rem; margin-bottom: 12px; color: var(--text); }
+    .card p.hint { font-size: 0.88rem; color: var(--muted); margin-bottom: 14px; }
+
+    .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+    .kpi-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.75rem; font-weight: 700; margin-top: 4px; color: var(--accent); }
+
+    textarea, input[type="text"], select {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-size: 0.94rem; margin-bottom: 12px;
+    }
+    input[type="file"] { margin-bottom: 12px; color: var(--muted); width: 100%; }
+
+    button, a.btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--accent-dark); color: #fff; border: none;
+      padding: 9px 16px; border-radius: 8px; font-size: 0.9rem; font-weight: 600;
+      cursor: pointer; text-decoration: none; transition: 0.15s;
+    }
+    button:hover, a.btn:hover { filter: brightness(1.12); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary, a.btn.secondary { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+    button.danger { background: rgba(239, 68, 68, 0.2); border: 1px solid var(--red); color: #fca5a5; padding: 5px 10px; font-size: 0.8rem; }
+
+    pre.json-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; overflow-x: auto; font-size: 0.85rem; color: #a5f3fc; margin-top: 12px;
+      white-space: pre-wrap;
+    }
+    .answer-box {
+      background: var(--bg); border-left: 3px solid var(--accent); border-radius: 6px;
+      padding: 14px 16px; margin-top: 14px; white-space: pre-wrap; font-size: 0.95rem;
+    }
+    .tool-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .tool-pill { background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #86efac; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-family: monospace; }
+
+    .prompt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .chip { background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 8px; font-size: 0.82rem; cursor: pointer; }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+
+    #map { height: 340px; width: 100%; border-radius: 8px; border: 1px solid var(--border); z-index: 1; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
+    .status-pill { padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; }
+    .st-ZAKONCZONY { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+    .st-W_TOKU { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+    .st-WSTRZYMANY { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .status-msg { font-size: 0.88rem; color: var(--accent); margin-left: 10px; }
+    .source-item { background: var(--surface-2); padding: 10px; border-radius: 6px; margin-top: 8px; font-size: 0.84rem; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>TelcoOps AI <span class="badge">v2.0 • FastAPI + LLM + GIS</span></h1>
+  <div class="header-actions">
+    <button id="btn-demo" class="secondary" onclick="loadDemoData()">Załaduj 4 raporty demo</button>
+    <a class="btn secondary" href="/docs" target="_blank">Swagger API (/docs)</a>
+  </div>
+</header>
+
+<main>
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab('docs', this)">1. Obieg Dokumentów</button>
+    <button class="tab-btn" onclick="switchTab('rag', this)">2. Baza Wiedzy (RAG)</button>
+    <button class="tab-btn" onclick="switchTab('agent', this)">3. Agent AI (SQL + RAG)</button>
+    <button class="tab-btn" onclick="switchTab('gis', this)">4. Analityka i Mapa GIS</button>
+  </nav>
+
+  <!-- ZAKŁADKA 1: OBIEG DOKUMENTÓW -->
+  <section id="tab-docs" class="tab-panel active">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Analiza pojedynczej notatki terenowej</h2>
+        <p class="hint">Model LLM ekstrahuje dane do schematu Pydantic (JSON), OpenStreetMap wyznacza GPS, a backend zapisuje rekord w SQL.</p>
+        <textarea id="note-input" rows="4" placeholder="Np. Projekt WAW-09, ul. Bronisława Czecha, Warszawa. Wciągnięto 350m kabla 48J, status w toku."></textarea>
+        <button id="btn-analyze" onclick="analyzeNote()">Analizuj i zapisz w SQL</button>
+        <span id="note-status" class="status-msg"></span>
+        <pre id="note-result" class="json-box" style="display:none;"></pre>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>Import protokołu PDF</h2>
+          <p class="hint">Automatyczny odczyt tekstu z pliku PDF i ekstrakcja danych do bazy.</p>
+          <input type="file" id="pdf-input" accept=".pdf" />
+          <button onclick="uploadFile('/api/analizuj-pdf', 'pdf-input', 'pdf-status', 'pdf-result')">Przetwórz PDF</button>
+          <span id="pdf-status" class="status-msg"></span>
+          <pre id="pdf-result" class="json-box" style="display:none;"></pre>
+        </div>
+
+        <div class="card">
+          <h2>Przetwarzanie zbiorcze CSV (Batch)</h2>
+          <p class="hint">Wgraj plik <code>raporty_batch_przyklad.csv</code> z kolumną <code>notatka</code>.</p>
+          <input type="file" id="csv-input" accept=".csv" />
+          <button onclick="uploadFile('/api/analizuj-csv', 'csv-input', 'csv-status', 'csv-result')">Uruchom import zbiorczy</button>
+          <span id="csv-status" class="status-msg"></span>
+          <pre id="csv-result" class="json-box" style="display:none;"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ZAKŁADKA 2: BAZA WIEDZY RAG -->
+  <section id="tab-rag" class="tab-panel">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Krok A: Indeksowanie dokumentacji technicznej</h2>
+        <p class="hint">Wgraj <code>norma_ftth_przyklad.txt</code> lub własny PDF. System dzieli tekst na fragmenty, sprawdza duplikaty (SHA-256) i liczy embeddingi wektorowe.</p>
+        <input type="file" id="rag-file" accept=".pdf,.txt" />
+        <button onclick="indexRagDoc()">Zaindeksuj dokument</button>
+        <button class="danger" style="margin-left:8px;" onclick="clearRag()">Wyczyść bazę</button>
+        <span id="rag-upload-status" class="status-msg"></span>
+        <div id="rag-kb-info" class="answer-box" style="margin-top:16px;">Ładowanie statusu bazy...</div>
+      </div>
+
+      <div class="card">
+        <h2>Krok B: Zapytaj firmową bazę wiedzy</h2>
+        <p class="hint">Wyszukiwanie semantyczne (Cosine Similarity) z progiem pewności 0.45 i cytowaniem źródeł.</p>
+        <input type="text" id="rag-query" placeholder="Np. Jaki zapas kabla zostawić w studni i jakie są normy tłumienia spawu?" />
+        <button onclick="askRag()">Szukaj w dokumentacji</button>
+        <span id="rag-ask-status" class="status-msg"></span>
+        <div id="rag-answer" class="answer-box" style="display:none;"></div>
+        <div id="rag-sources"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ZAKŁADKA 3: AGENT AI -->
+  <section id="tab-agent" class="tab-panel">
+    <div class="card">
+      <h2>Agent Operacyjny AI (Function Calling: SQL + RAG)</h2>
+      <p class="hint">Agent sam wybiera narzędzia: odpytuje bazę SQL o aktualne projekty i równocześnie sprawdza normy techniczne w bazie wektorowej RAG.</p>
+      <div class="prompt-chips">
+        <div class="chip" onclick="setAgentPrompt(this.innerText)">Które projekty w Warszawie są wstrzymane, ile łącznie metrów kabla mamy w bazie i jaka jest minimalna głębokość wykopu w chodniku?</div>
+        <div class="chip" onclick="setAgentPrompt(this.innerText)">Podsumuj aktualny postęp wszystkich prac według statusów i przypomnij, w jakim układzie współrzędnych oddajemy dokumentację powykonawczą.</div>
+      </div>
+      <textarea id="agent-input" rows="3" placeholder="Wpisz złożone pytanie operacyjne..."></textarea>
+      <button id="btn-agent" onclick="askAgent()">Zapytaj Agenta AI</button>
+      <span id="agent-status" class="status-msg"></span>
+      <div id="agent-tools" class="tool-pills"></div>
+      <div id="agent-answer" class="answer-box" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- ZAKŁADKA 4: ANALITYKA I MAPA GIS -->
+  <section id="tab-gis" class="tab-panel">
+    <div class="grid-4">
+      <div class="kpi-card"><div class="kpi-label">Liczba raportów</div><div class="kpi-value" id="kpi-count">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Łączny metraż kabla</div><div class="kpi-value" id="kpi-meters">0 m</div></div>
+      <div class="kpi-card"><div class="kpi-label">Blokady / interwencje</div><div class="kpi-value" id="kpi-issues" style="color:var(--red);">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Zgeokodowane GPS</div><div class="kpi-value" id="kpi-geo" style="color:var(--green);">0/0</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Metraż kabla wg statusu (SQL GROUP BY)</h2>
+        <div style="height:340px;"><canvas id="statsChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Interaktywna Mapa GIS (GeoJSON + OpenStreetMap)</h2>
+        <div id="map"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+        <h2 style="margin:0;">Ewidencja raportów (SQLite)</h2>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <select id="status-filter" style="width:auto; margin:0;" onchange="loadAnalytics()">
+            <option value="">Wszystkie statusy</option>
+            <option value="W_TOKU">W_TOKU</option>
+            <option value="ZAKONCZONY">ZAKONCZONY</option>
+            <option value="WSTRZYMANY">WSTRZYMANY</option>
+          </select>
+          <button class="secondary" onclick="downloadGeoJSON()">Pobierz dla QGIS (.geojson)</button>
+          <a class="btn secondary" href="/api/raporty.csv" download="telco_raporty.csv">Eksport do Excela (.csv)</a>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Projekt</th><th>Lokalizacja</th><th>GPS</th>
+              <th>Metraż</th><th>Kabel</th><th>Status</th><th>Opis</th><th>Akcja</th>
+            </tr>
+          </thead>
+          <tbody id="reports-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  let map = null;
+  let geoLayer = null;
+  let statsChart = null;
+
+  function esc(str) {
+    return String(str ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+  }
+
+  function switchTab(id, btn) {
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.getElementById("tab-" + id).classList.add("active");
+    btn.classList.add("active");
+    if (id === "rag") loadRagStatus();
+    if (id === "gis") loadAnalytics();
+  }
+
+  async function loadDemoData() {
+    const btn = document.getElementById("btn-demo");
+    const przyklady = [
+      "Projekt WAW-FTTH-01, ul. Zbójnogórska, Warszawa. Ułożono 480m kabla 48J w mikrokanalizacji, prace idą zgodnie z planem.",
+      "Zadanie WAW-FTTH-02, ul. Patriotów, Warszawa. Wstrzymane – brak zgody właściciela działki na przyłącze, do wykonania 140m kabla 24J.",
+      "Trasa OTW-14, ul. Warszawska, Otwock. Zakończono spawanie muf na odcinku 920m kabla 96J, pomiary OTDR poprawne.",
+      "Projekt TAR-05, ul. Kondratowicza, Warszawa. Wciągnięto 310m kabla 24J, trwa montaż przełącznic."
+    ];
+    btn.disabled = true;
+    try {
+      for (let i = 0; i < przyklady.length; i++) {
+        btn.innerText = `Ładowanie ${i + 1}/${przyklady.length}...`;
+        await fetch("/api/analizuj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tresc: przyklady[i] })
+        });
+      }
+      btn.innerText = "Załadowano 4 raporty!";
+      setTimeout(() => { btn.innerText = "Załaduj 4 raporty demo"; btn.disabled = false; }, 2000);
+      if (document.getElementById("tab-gis").classList.contains("active")) loadAnalytics();
+    } catch (e) {
+      alert("Błąd podczas ładowania danych demo: " + e);
+      btn.innerText = "Załaduj 4 raporty demo";
+      btn.disabled = false;
+    }
+  }
+
+  async function analyzeNote() {
+    const tekst = document.getElementById("note-input").value.trim();
+    if (!tekst) return;
+    const status = document.getElementById("note-status");
+    const out = document.getElementById("note-result");
+    status.innerText = "Analiza LLM + geokodowanie OpenStreetMap...";
+    out.style.display = "none";
+    const res = await fetch("/api/analizuj", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tresc: tekst })
+    });
+    const data = await res.json();
+    status.innerText = res.ok ? `Zapisano rekord ID #${data.id}` : "Błąd!";
+    out.innerText = JSON.stringify(data, null, 2);
+    out.style.display = "block";
+  }
+
+  async function uploadFile(endpoint, inputId, statusId, resultId) {
+    const file = document.getElementById(inputId).files[0];
+    if (!file) { alert("Wybierz plik."); return; }
+    const status = document.getElementById(statusId);
+    const out = document.getElementById(resultId);
+    status.innerText = "Przetwarzanie pliku...";
+    out.style.display = "none";
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(endpoint, { method: "POST", body: fd });
+    const data = await res.json();
+    status.innerText = res.ok ? "Gotowe!" : "Błąd!";
+    out.innerText = JSON.stringify(data, null, 2);
+    out.style.display = "block";
+  }
+
+  async function loadRagStatus() {
+    const res = await fetch("/api/rag/status");
+    const data = await res.json();
+    const pliki = data.pliki.length ? data.pliki.join(", ") : "brak";
+    document.getElementById("rag-kb-info").innerHTML =
+      `Zaindeksowane fragmenty: <strong>${data.liczba_fragmentow}</strong><br>Pliki w bazie: <code>${esc(pliki)}</code>`;
+  }
+
+  async function indexRagDoc() {
+    const file = document.getElementById("rag-file").files[0];
+    if (!file) { alert("Wybierz plik PDF lub TXT."); return; }
+    const status = document.getElementById("rag-upload-status");
+    status.innerText = "Generowanie embeddingów...";
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/rag/indeksuj", { method: "POST", body: fd });
+    const data = await res.json();
+    status.innerText = data.status === "duplikat" ? data.komunikat : `Zaindeksowano ${data.fragmenty} fragmentów.`;
+    loadRagStatus();
+  }
+
+  async function clearRag() {
+    await fetch("/api/rag", { method: "DELETE" });
+    document.getElementById("rag-upload-status").innerText = "Wyczyszczono bazę wiedzy.";
+    loadRagStatus();
+  }
+
+  async function askRag() {
+    const pyt = document.getElementById("rag-query").value.trim();
+    if (!pyt) return;
+    const status = document.getElementById("rag-ask-status");
+    const ans = document.getElementById("rag-answer");
+    const src = document.getElementById("rag-sources");
+    status.innerText = "Wyszukiwanie semantyczne...";
+    ans.style.display = "none";
+    src.innerHTML = "";
+    const res = await fetch("/api/rag/zapytaj", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tresc: pyt })
+    });
+    const data = await res.json();
+    status.innerText = "";
+    ans.innerText = data.odpowiedz;
+    ans.style.display = "block";
+    if (data.zrodla && data.zrodla.length) {
+      src.innerHTML = data.zrodla.map(z =>
+        `<div class="source-item"><strong>${esc(z.plik)} (fragment #${z.fragment})</strong> — Cosine Similarity: <code>${z.podobienstwo}</code><br><span style="color:var(--muted)">${esc(z.tresc)}</span></div>`
+      ).join("");
+    }
+  }
+
+  function setAgentPrompt(txt) {
+    document.getElementById("agent-input").value = txt;
+  }
+
+  async function askAgent() {
+    const pyt = document.getElementById("agent-input").value.trim();
+    if (!pyt) return;
+    const status = document.getElementById("agent-status");
+    const toolsDiv = document.getElementById("agent-tools");
+    const ans = document.getElementById("agent-answer");
+    status.innerText = "Agent dobiera narzędzia (SQL / RAG)...";
+    toolsDiv.innerHTML = "";
+    ans.style.display = "none";
+    const res = await fetch("/api/agent/zapytaj", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tresc: pyt })
+    });
+    const data = await res.json();
+    status.innerText = "";
+    if (data.uzyte_narzedzia && data.uzyte_narzedzia.length) {
+      toolsDiv.innerHTML = data.uzyte_narzedzia.map(t => `<span class="tool-pill">⚙ ${esc(t)}</span>`).join("");
+    }
+    ans.innerText = data.odpowiedz || data.detail || "Błąd";
+    ans.style.display = "block";
+  }
+
+  async function loadAnalytics() {
+    const statusFilter = document.getElementById("status-filter").value;
+    const url = statusFilter ? `/api/raporty?status=${encodeURIComponent(statusFilter)}` : "/api/raporty";
+    const [raporty, stats, geojson] = await Promise.all([
+      fetch(url).then(r => r.json()),
+      fetch("/api/statystyki").then(r => r.json()),
+      fetch("/api/mapa.geojson").then(r => r.json())
+    ]);
+
+    const totalMeters = raporty.reduce((acc, r) => acc + Number(r.dlugosc_kabla_m || 0), 0);
+    const totalIssues = raporty.filter(r => r.wymaga_interwencji).length;
+    const totalGeo = raporty.filter(r => r.geokodowanie_ok).length;
+
+    document.getElementById("kpi-count").innerText = raporty.length;
+    document.getElementById("kpi-meters").innerText = `${Math.round(totalMeters)} m`;
+    document.getElementById("kpi-issues").innerText = totalIssues;
+    document.getElementById("kpi-geo").innerText = `${totalGeo}/${raporty.length}`;
+
+    // Tabela
+    const tbody = document.getElementById("reports-tbody");
+    tbody.innerHTML = raporty.length ? raporty.map(r => `
+      <tr>
+        <td>#${r.id}</td>
+        <td><strong>${esc(r.kod_projektu)}</strong></td>
+        <td>${esc(r.lokalizacja)}</td>
+        <td>${r.geokodowanie_ok ? "OK" : "Fallback"}</td>
+        <td>${r.dlugosc_kabla_m} m</td>
+        <td>${esc(r.typ_kabla)}</td>
+        <td><span class="status-pill st-${esc(r.status)}">${esc(r.status)}</span></td>
+        <td>${esc(r.podsumowanie)}</td>
+        <td><button class="danger" onclick="deleteReport(${r.id})">Usuń</button></td>
+      </tr>
+    `).join("") : `<tr><td colspan="9" style="text-align:center;color:var(--muted);">Brak raportów. Kliknij „Załaduj 4 raporty demo” w górnym rogu.</td></tr>`;
+
+    // Wykres Chart.js
+    const colors = { ZAKONCZONY: "#22c55e", W_TOKU: "#38bdf8", WSTRZYMANY: "#ef4444" };
+    if (statsChart) statsChart.destroy();
+    statsChart = new Chart(document.getElementById("statsChart"), {
+      type: "bar",
+      data: {
+        labels: stats.map(s => s.status),
+        datasets: [{
+          label: "Łączny metraż kabla [m]",
+          data: stats.map(s => s.suma_metrow),
+          backgroundColor: stats.map(s => colors[s.status] || "#94a3b8"),
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: "#f1f5f9" } } },
+        scales: {
+          x: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" } },
+          y: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" } }
+        }
+      }
+    });
+
+    // Mapa Leaflet.js
+    if (!map) {
+      map = L.map("map").setView([52.2297, 21.0122], 11);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(map);
+    }
+    if (geoLayer) map.removeLayer(geoLayer);
+    geoLayer = L.geoJSON(geojson, {
+      pointToLayer: (feature, latlng) => {
+        const st = feature.properties.status;
+        return L.circleMarker(latlng, {
+          radius: 9,
+          fillColor: colors[st] || "#38bdf8",
+          color: "#ffffff",
+          weight: 2,
+          fillOpacity: 0.9
+        });
+      },
+      onEachFeature: (feature, layer) => {
+        const p = feature.properties;
+        layer.bindPopup(
+          `<strong>${esc(p.kod_projektu)}</strong> (${esc(p.status)})<br>` +
+          `${esc(p.lokalizacja)}<br>` +
+          `Kabel: ${p.dlugosc_kabla_m} m (${esc(p.typ_kabla)})<br>` +
+          `<small>${esc(p.podsumowanie)}</small>`
+        );
+      }
+    }).addTo(map);
+
+    setTimeout(() => {
+      map.invalidateSize();
+      if (geojson.features.length > 0) {
+        map.fitBounds(geoLayer.getBounds(), { padding: [35, 35], maxZoom: 13 });
+      }
+    }, 120);
+  }
+
+  async function deleteReport(id) {
+    await fetch(`/api/raporty/${id}`, { method: "DELETE" });
+    loadAnalytics();
+  }
+
+  async function downloadGeoJSON() {
+    const res = await fetch("/api/mapa.geojson");
+    const data = await res.json();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/geo+json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "telco_siec.geojson";
+    a.click();
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+STANDARD TECHNICZNY BUDOWY SIECI FTTH – WYTYCZNE PROJEKTOWE
+1. Głębokość posadowienia: Mikrokanalizację teletechniczną w chodnikach należy układać na głębokości minimalnej 0,6 m, a pod jezdniami dróg publicznych na głębokości minimalnej 1,0 m.
+2. Zapas kabla: W każdej studni kablowej rozdzielczej należy pozostawić zapas technologiczny kabla światłowodowego o długości minimum 15 metrów, ułożony na stelażu zapasu.
+3. Pomiary odbiorcze: Każdy tor optyczny po zespawaniu musi zostać zmierzony reflektometrem (OTDR) dla długości fal 1310 nm oraz 1550 nm. Maksymalne tłumienie spawu nie może przekroczyć 0,1 dB.
+4. Dokumentacja powykonawcza: Współrzędne punktów załamania trasy oraz muf kablowych muszą być przekazane w układzie współrzędnych PUWG 1992 (EPSG:2180) w formacie SHP lub GeoJSON.
