@@ -1,3 +1,5 @@
+from gis_tools import dystans_haversine_m, geokoduj_adres
+from bts_tools import synchronizuj_btsearch_bbox, znajdz_bts_w_promieniu
 import os
 import io
 import json
@@ -177,6 +179,58 @@ def zapytaj_agenta(pytanie: str) -> dict:
             or q in r["podsumowanie"].lower()
         ]
         return json.dumps(dopasowane[:15], ensure_ascii=False)
+    def narzedzie_analiza_przestrzenna_gis(
+        lokalizacja: str, promien_m: float = 3000.0, operator_bts: str = ""
+    ) -> str:
+        """Geokoduje adres i wyszukuje w podanym promieniu (w metrach) zarówno projekty FTTH z bazy SQL, jak i stacje bazowe BTS (Orange, T-Mobile, Play, Plus) z BTSearch."""
+        uzyte_narzedzia.append(f"GIS: promień {int(promien_m)}m od '{lokalizacja}'")
+        lat, lon, geo_ok = geokoduj_adres(lokalizacja)
+        if not geo_ok:
+            return json.dumps({"blad": f"Nie udało się zgeokodować adresu: {lokalizacja}"}, ensure_ascii=False)
+
+        # Projekty FTTH w promieniu
+        projekty = []
+        for r in pobierz_raporty():
+            if r.get("lat") is not None and r.get("lon") is not None:
+                d = dystans_haversine_m(lat, lon, r["lat"], r["lon"])
+                if d <= promien_m:
+                    projekty.append({
+                        "kod": r["kod_projektu"],
+                        "lokalizacja": r["lokalizacja"],
+                        "status": r["status"],
+                        "dystans_m": round(d, 1),
+                    })
+        projekty.sort(key=lambda x: x["dystans_m"])
+
+        # Stacje BTS w promieniu (z automatycznym doczytaniem na żywo z BTSearch, jeśli brak lokalnie)
+        op_filtr = operator_bts.strip() or None
+        bts = znajdz_bts_w_promieniu(lat, lon, promien_m=promien_m, operator=op_filtr, limit=10)
+        if not bts:
+            delta = max(0.03, (promien_m / 111000.0) * 1.2)
+            try:
+                synchronizuj_btsearch_bbox(lat - delta, lon - delta, lat + delta, lon + delta, limit=200)
+                bts = znajdz_bts_w_promieniu(lat, lon, promien_m=promien_m, operator=op_filtr, limit=10)
+            except Exception:
+                pass
+
+        return json.dumps(
+            {
+                "punkt_odniesienia": {"lokalizacja": lokalizacja, "lat": lat, "lon": lon},
+                "promien_m": promien_m,
+                "projekty_ftth_w_promieniu": projekty[:10],
+                "stacje_bts_w_promieniu": [
+                    {
+                        "bts_id": s["bts_id"],
+                        "operator": s["operator"],
+                        "technologia": s["technologia"],
+                        "lokalizacja": s["lokalizacja"],
+                        "dystans_m": s["dystans_m"],
+                    }
+                    for s in bts
+                ],
+            },
+            ensure_ascii=False,
+        )
 
     def narzedzie_normy_techniczne(pytanie_techniczne: str) -> str:
         """Przeszukuje wektorową bazę wiedzy (RAG) w poszukiwaniu norm technicznych i procedur budowy sieci FTTH."""
@@ -186,10 +240,11 @@ def zapytaj_agenta(pytanie: str) -> dict:
         return odpowiedz_rag(pytanie_techniczne, trafienia)
 
     instrukcja = (
-        "Jesteś operacyjnym agentem AI w firmie projektującej sieci światłowodowe. "
-        "Korzystaj z dostępnych narzędzi, aby pobierać aktualne dane z bazy SQL oraz normy z bazy wiedzy RAG. "
-        "Odpowiadaj konkretnie, po polsku, podając liczby i źródła. Nigdy nie zgaduj danych, jeśli narzędzie ich nie zwróciło."
-    )
+    "Jesteś operacyjnym agentem AI w firmie projektującej sieci światłowodowe i telekomunikacyjne. "
+    "Korzystaj z dostępnych narzędzi, aby pobierać dane z bazy SQL, normy z bazy wiedzy RAG "
+    "oraz wykonywać analizy przestrzenne GIS (projekty FTTH i stacje bazowe BTS z BTSearch w zadanym promieniu). "
+    "Odpowiadaj konkretnie, po polsku, podając liczby, odległości i źródła."
+)
 
     response = get_client().models.generate_content(
         model=GEMINI_MODEL,
@@ -208,3 +263,23 @@ def zapytaj_agenta(pytanie: str) -> dict:
         "odpowiedz": response.text or "Nie udało się wygenerować odpowiedzi.",
         "uzyte_narzedzia": uzyte_narzedzia,
     }
+def generuj_raport_dzienny(raporty: list[dict], statystyki: list[dict]) -> str:
+    if not raporty:
+        return "Brak raportów terenowych w bazie — załaduj dane, aby wygenerować raport dzienny."
+
+    linie = [
+        f"- [{r['status']}] {r['kod_projektu']} | {r['lokalizacja']} | {r['dlugosc_kabla_m']}m {r['typ_kabla']} | Interwencja: {bool(r['wymaga_interwencji'])} | {r['podsumowanie']}"
+        for r in raporty
+    ]
+    prompt = (
+        "Jesteś koordynatorem inwestycji FTTH. Na podstawie poniższych danych z bazy SQL przygotuj "
+        "zwięzły, konkretny dzienny raport operacyjny dla kierownika projektu po polsku.\n"
+        "Struktura:\n"
+        "1. Podsumowanie liczbowe (łączny metraż, liczba zadań wg statusu).\n"
+        "2. Blokady wymagające pilnej eskalacji (kody projektów, adresy i przyczyny).\n"
+        "3. Rekomendowane priorytety na kolejny dzień roboczy.\n\n"
+        f"Statystyki SQL: {statystyki}\n\n"
+        "Lista raportów:\n" + "\n".join(linie)
+    )
+    res = get_client().models.generate_content(model=GEMINI_MODEL, contents=prompt)
+    return res.text or "Nie udało się wygenerować raportu."

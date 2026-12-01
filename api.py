@@ -1,3 +1,32 @@
+from typing import Literal
+from pydantic import BaseModel
+from ai_engine import generuj_raport_dzienny
+from database import aktualizuj_status_raportu
+from bts_tools import (
+    importuj_bts_csv,
+    importuj_bts_kmz_lub_kml,
+    init_bts_db,
+    pobierz_stacje_bts,
+    statystyki_bts,
+    wyczysc_bts,
+    zaladuj_bts_demo,
+    zbuduj_bts_geojson,
+    znajdz_bts_w_promieniu,
+)
+from bts_tools import (
+    importuj_bts_csv,
+    importuj_bts_kmz_lub_kml,
+    init_bts_db,
+    pobierz_regiony_btsearch,
+    pobierz_stacje_bts,
+    statystyki_bts,
+    synchronizuj_btsearch_bbox,
+    synchronizuj_btsearch_region,
+    wyczysc_bts,
+    zaladuj_bts_demo,
+    zbuduj_bts_geojson,
+    znajdz_bts_w_promieniu,
+)
 import csv
 import hashlib
 import io
@@ -191,3 +220,105 @@ def api_raporty_csv():
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=telco_raporty.csv"},
     )
+init_bts_db()
+
+
+class ZmianaStatusu(BaseModel):
+    status: Literal["W_TOKU", "ZAKONCZONY", "WSTRZYMANY"]
+    wymaga_interwencji: bool | None = None
+
+
+@app.patch("/api/raporty/{raport_id}")
+def api_aktualizuj_status(raport_id: int, dane: ZmianaStatusu):
+    ok = aktualizuj_status_raportu(raport_id, dane.status, dane.wymaga_interwencji)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Nie znaleziono raportu o podanym ID.")
+    return {"id": raport_id, "status": dane.status, "zaktualizowano": True}
+
+
+@app.post("/api/raport-dzienny")
+def api_raport_dzienny():
+    raporty = pobierz_raporty()
+    statystyki = pobierz_statystyki_sql()
+    tekst = generuj_raport_dzienny(raporty, statystyki)
+    return {"raport": tekst, "liczba_zadan": len(raporty)}
+
+
+@app.get("/api/bts.geojson")
+def api_bts_geojson(operator: str | None = None, technologia: str | None = None, limit: int = 5000):
+    stacje = pobierz_stacje_bts(operator=operator, technologia=technologia, limit=limit)
+    return zbuduj_bts_geojson(stacje)
+
+
+@app.get("/api/bts/statystyki")
+def api_bts_statystyki():
+    return statystyki_bts()
+
+
+@app.post("/api/bts/demo")
+def api_bts_demo():
+    dodano = zaladuj_bts_demo()
+    return {"status": "ok", "dodano": dodano}
+
+
+@app.post("/api/bts/import")
+async def api_bts_import(file: UploadFile = File(...)):
+    zawartosc = await file.read()
+    nazwa = (file.filename or "").lower()
+    try:
+        if nazwa.endswith((".kmz", ".kml")):
+            dodano = importuj_bts_kmz_lub_kml(zawartosc, nazwa)
+        elif nazwa.endswith(".csv"):
+            dodano = importuj_bts_csv(zawartosc)
+        else:
+            raise HTTPException(status_code=400, detail="Obsługiwane formaty BTS: .kmz, .kml (BTSearch) oraz .csv (UKE).")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Błąd parsowania pliku BTS: {e}")
+    return {"status": "ok", "plik": file.filename, "zaimportowano": dodano}
+
+
+@app.delete("/api/bts")
+def api_bts_wyczysc():
+    wyczysc_bts()
+    return {"status": "ok"}
+
+
+@app.get("/api/bts/w-promieniu")
+def api_bts_w_promieniu(lat: float, lon: float, promien_m: float = 3000.0, operator: str | None = None):
+    return znajdz_bts_w_promieniu(lat, lon, promien_m=promien_m, operator=operator)
+class BboxSync(BaseModel):
+    min_lat: float
+    min_lon: float
+    max_lat: float
+    max_lon: float
+    limit: int = 500
+
+
+@app.get("/api/bts/btsearch/regiony")
+def api_btsearch_regiony():
+    try:
+        return {"regiony": pobierz_regiony_btsearch()}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Błąd połączenia z BTSearch: {e}")
+
+
+@app.post("/api/bts/btsearch/sync-bbox")
+def api_btsearch_sync_bbox(dane: BboxSync):
+    try:
+        return synchronizuj_btsearch_bbox(
+            dane.min_lat, dane.min_lon, dane.max_lat, dane.max_lon, limit=dane.limit
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Błąd synchronizacji z BTSearch API: {e}")
+
+
+@app.post("/api/bts/btsearch/sync-region")
+def api_btsearch_sync_region(region: str = "MAZ"):
+    try:
+        return synchronizuj_btsearch_region(region)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Błąd synchronizacji województwa z BTSearch: {e}")
