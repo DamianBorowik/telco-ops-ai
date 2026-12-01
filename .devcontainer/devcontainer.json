@@ -1,0 +1,13 @@
+﻿{
+  "name": "TelcoOps AI",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "forwardPorts": [8888],
+  "portsAttributes": {
+    "8888": {
+      "label": "TelcoOps AI Dashboard",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "pip install -r requirements.txt",
+  "postAttachCommand": "python -m uvicorn api:app --host 0.0.0.0 --port 8888"
+}
