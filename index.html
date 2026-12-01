@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TelcoOps AI 2.1 – FTTH, RAG, Agent AI & Mapa BTSearch</title>
 
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css" />
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
   <style>
@@ -499,7 +499,6 @@
 </main>
 
 <div id="toast"></div>
-
 <script>
   let map = null;
   let ftthLayer = null;
@@ -548,7 +547,9 @@
       body = await res.text();
     }
     if (!res.ok) {
-      const detail = (body && typeof body === "object" && body.detail) ? body.detail : (typeof body === "string" ? body : `HTTP ${res.status}`);
+      const detail = (body && typeof body === "object" && body.detail)
+        ? body.detail
+        : (typeof body === "string" ? body : `HTTP ${res.status}`);
       throw new Error(detail);
     }
     return body;
@@ -562,21 +563,28 @@
 
     if (id === "tab-rag") odswiezRagStatus();
     if (id === "tab-gis") {
-      inicjalizujMape();
-      setTimeout(() => { map.invalidateSize(); }, 120);
+      try {
+        inicjalizujMape();
+        setTimeout(() => { if (map) map.invalidateSize(); }, 120);
+      } catch (e) {
+        console.error(e);
+        toast("Błąd mapy: " + e.message, "err");
+      }
       odswiezWszystkoGis();
     }
   }
 
   function inicjalizujMape() {
     if (map) return;
-    map = L.map("map").setView([52.26, 21.05], 12);
+    map = L.map("map").setView([52.275, 21.055], 12);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap | Stacje: <a href="https://btsearch.pl" target="_blank">BTSearch.pl</a>'
     }).addTo(map);
 
-    btsCluster = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
+    btsCluster = (typeof L.markerClusterGroup === "function")
+      ? L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 })
+      : L.layerGroup();
     ftthLayer = L.layerGroup();
 
     btsCluster.addTo(map);
@@ -636,15 +644,429 @@
     if (!inp.files.length) return toast("Wybierz plik CSV.", "err");
     const fd = new FormData();
     fd.append("file", inp.files[0]);
+    toast("Przetwarzam paczkę CSV (LLM + GPS)...", "info");
     try {
       const data = await apiFetch("/api/analizuj-csv", { method: "POST", body: fd });
       const out = document.getElementById("wynikPliki");
       out.style.display = "block";
       out.textContent = JSON.stringify(data, null, 2);
-      toast("CSV zaimportowany!", "ok");
+      toast("Import CSV zakończony!", "ok");
     } catch (e) {
       toast("Błąd CSV: " + e.message, "err");
     }
+  }
+
+  async function zaladujDemo() {
+    const btn = document.getElementById("btnDemo");
+    btn.disabled = true;
+    const raportyDemo = [
+      "Projekt WAW-FTTH-01, ul. Kondratowicza 25, Warszawa. Ułożono 320m kabla 24J w kanalizacji teletechnicznej, prace w toku.",
+      "Projekt WAW-FTTH-02, ul. Patriotów 110, Warszawa. Wykop wstrzymany z powodu niezinwentaryzowanej kolizji z gazociągiem, wymagana pilna interwencja projektanta. Dotychczas 85m kabla 12J.",
+      "Projekt WAW-FTTH-03, ul. Radzymińska 116, Warszawa. Zakończono budowę przyłącza 180m kabla 48J, pomiary OTDR poprawne.",
+      "Projekt OTW-FTTH-04, ul. Warszawska 42, Otwock. Zablokowany wjazd na działkę przez właściciela, status wstrzymany, 40m kabla 12J, potrzebna interwencja."
+    ];
+    let okCount = 0;
+    try {
+      for (const tresc of raportyDemo) {
+        toast(`Ładuję raport demo ${okCount + 1}/4...`, "info");
+        await apiFetch("/api/analizuj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tresc })
+        });
+        okCount++;
+      }
+      toast(`Załadowano ${okCount} raporty demo!`, "ok");
+      if (map) odswiezWszystkoGis();
+    } catch (e) {
+      toast("Błąd ładowania demo: " + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- ZAKŁADKA 2: RAG ---
+  async function odswiezRagStatus() {
+    const box = document.getElementById("ragStatus");
+    try {
+      const data = await apiFetch("/api/rag/status");
+      box.textContent = "Status bazy RAG:\n" + JSON.stringify(data, null, 2);
+    } catch (e) {
+      box.textContent = "Nie udało się pobrać statusu RAG: " + e.message;
+    }
+  }
+
+  async function indeksujRag() {
+    const inp = document.getElementById("plikRag");
+    if (!inp.files.length) return toast("Wybierz plik TXT lub PDF.", "err");
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    try {
+      const data = await apiFetch("/api/rag/indeksuj", { method: "POST", body: fd });
+      toast(data.komunikat || data.status || "Zaindeksowano dokument!", "ok");
+      odswiezRagStatus();
+    } catch (e) {
+      toast("Błąd indeksowania RAG: " + e.message, "err");
+    }
+  }
+
+  async function wyczyscRag() {
+    try {
+      await apiFetch("/api/rag", { method: "DELETE" });
+      toast("Baza wiedzy RAG została wyczyszczona.", "ok");
+      odswiezRagStatus();
+    } catch (e) {
+      toast("Błąd czyszczenia RAG: " + e.message, "err");
+    }
+  }
+
+  async function zapytajRag() {
+    const tresc = document.getElementById("ragPytanie").value.trim();
+    if (!tresc) return toast("Wpisz pytanie do bazy wiedzy.", "err");
+    const box = document.getElementById("ragOdpowiedz");
+    box.style.display = "block";
+    box.textContent = "Przeszukuję wektory i generuję odpowiedź...";
+    try {
+      const data = await apiFetch("/api/rag/zapytaj", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tresc })
+      });
+      let html = `<div>${esc(data.odpowiedz)}</div>`;
+      if (Array.isArray(data.zrodla) && data.zrodla.length) {
+        html += `<hr style="border:none;border-top:1px solid #cbd5e1;margin:10px 0;"><strong>Źródła:</strong><ul style="margin:6px 0 0;padding-left:18px;">`;
+        for (const z of data.zrodla) {
+          const nazwa = z.plik || z.zrodlo || z.nazwa_pliku || "dokument";
+          const score = z.podobienstwo ?? z.score ?? "";
+          html += `<li><strong>${esc(nazwa)}</strong> ${score !== "" ? `(similarity: ${Number(score).toFixed(3)})` : ""}</li>`;
+        }
+        html += `</ul>`;
+      }
+      box.innerHTML = html;
+    } catch (e) {
+      box.textContent = "Błąd RAG: " + e.message;
+      toast("Błąd zapytania RAG: " + e.message, "err");
+    }
+  }
+
+  // --- ZAKŁADKA 3: AGENT AI ---
+  function ustawPytanieAgenta(txt) {
+    document.getElementById("agentPytanie").value = txt;
+  }
+
+  async function zapytajAgenta() {
+    const tresc = document.getElementById("agentPytanie").value.trim();
+    if (!tresc) return toast("Wpisz polecenie dla Agenta AI.", "err");
+    const btn = document.getElementById("btnAgent");
+    const toolsBox = document.getElementById("agentNarzedzia");
+    const ansBox = document.getElementById("agentOdpowiedz");
+    btn.disabled = true;
+    toolsBox.innerHTML = "";
+    ansBox.style.display = "block";
+    ansBox.textContent = "Agent analizuje pytanie i wywołuje narzędzia (SQL / RAG / GIS-BTSearch)...";
+    try {
+      const data = await apiFetch("/api/agent/zapytaj", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tresc })
+      });
+      if (Array.isArray(data.uzyte_narzedzia) && data.uzyte_narzedzia.length) {
+        toolsBox.innerHTML = data.uzyte_narzedzia.map(t => `<span class="tool-badge">⚙ ${esc(t)}</span>`).join("");
+      }
+      ansBox.textContent = data.odpowiedz || "(brak odpowiedzi)";
+    } catch (e) {
+      ansBox.textContent = "Błąd Agenta AI: " + e.message;
+      toast("Błąd Agenta: " + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- ZAKŁADKA 4: GIS, BTSEARCH, TABELA, RAPORT DZIENNY ---
+  async function odswiezWszystkoGis() {
+    await Promise.all([odswiezRaportyIMapeFtth(), odswiezBts()]);
+  }
+
+  async function odswiezRaportyIMapeFtth() {
+    try {
+      const [raporty, geo] = await Promise.all([
+        apiFetch("/api/raporty"),
+        apiFetch("/api/mapa.geojson")
+      ]);
+
+      let metrySuma = 0, blokady = 0;
+      const wgStatusu = { W_TOKU: 0, ZAKONCZONY: 0, WSTRZYMANY: 0 };
+      for (const r of raporty) {
+        const m = Number(r.dlugosc_kabla_m || 0);
+        metrySuma += m;
+        if (r.wymaga_interwencji || r.status === "WSTRZYMANY") blokady++;
+        if (wgStatusu[r.status] !== undefined) wgStatusu[r.status] += m;
+      }
+      document.getElementById("kpiLiczba").textContent = raporty.length;
+      document.getElementById("kpiMetry").textContent = `${Math.round(metrySuma)} m`;
+      document.getElementById("kpiBlokady").textContent = blokady;
+
+      rysujWykres(wgStatusu);
+      rysujTabele(raporty);
+
+      if (ftthLayer) {
+        ftthLayer.clearLayers();
+        for (const f of (geo.features || [])) {
+          const [lon, lat] = f.geometry.coordinates;
+          const p = f.properties || {};
+          const col = STATUS_COLORS[p.status] || "#2563eb";
+          const icon = L.divIcon({
+            className: "",
+            html: `<div class="ftth-pin" style="background:${col};"></div>`,
+            iconSize: [16, 16],
+            iconAnchor: [8, 8]
+          });
+          L.marker([lat, lon], { icon })
+            .bindPopup(
+              `<strong>FTTH: ${esc(p.kod_projektu)}</strong><br>` +
+              `Adres: ${esc(p.lokalizacja)}<br>` +
+              `Status: <b>${esc(p.status)}</b><br>` +
+              `Kabel: ${esc(p.dlugosc_kabla_m)} m (${esc(p.typ_kabla)})<br>` +
+              `<small>${esc(p.podsumowanie)}</small>`
+            )
+            .addTo(ftthLayer);
+        }
+      }
+    } catch (e) {
+      toast("Błąd odświeżania raportów: " + e.message, "err");
+    }
+  }
+
+  function rysujWykres(wgStatusu) {
+    const ctx = document.getElementById("wykresStatus").getContext("2d");
+    if (statusChart) statusChart.destroy();
+    statusChart = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: ["W toku", "Zakończony", "Wstrzymany"],
+        datasets: [{
+          label: "Metraż kabla [m]",
+          data: [wgStatusu.W_TOKU, wgStatusu.ZAKONCZONY, wgStatusu.WSTRZYMANY],
+          backgroundColor: ["#2563eb", "#16a34a", "#dc2626"],
+          borderRadius: 6
+        }]
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } }
+    });
+  }
+
+  function rysujTabele(raporty) {
+    const tbody = document.getElementById("tabelaRaportow");
+    if (!raporty.length) {
+      tbody.innerHTML = `<tr><td colspan="8" style="color:#64748b;">Brak raportów — dodaj raport lub kliknij „Załaduj 4 raporty demo”.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = raporty.map(r => `
+      <tr>
+        <td>#${r.id}</td>
+        <td><strong>${esc(r.kod_projektu)}</strong></td>
+        <td>${esc(r.lokalizacja)}</td>
+        <td>${esc(r.dlugosc_kabla_m)} m (${esc(r.typ_kabla)})</td>
+        <td>
+          <select class="status-select" onchange="zmienStatus(${r.id}, this.value)">
+            <option value="W_TOKU" ${r.status === "W_TOKU" ? "selected" : ""}>W_TOKU</option>
+            <option value="ZAKONCZONY" ${r.status === "ZAKONCZONY" ? "selected" : ""}>ZAKONCZONY</option>
+            <option value="WSTRZYMANY" ${r.status === "WSTRZYMANY" ? "selected" : ""}>WSTRZYMANY</option>
+          </select>
+        </td>
+        <td>${r.wymaga_interwencji ? '<span style="color:#dc2626;font-weight:700;">TAK</span>' : "Nie"}</td>
+        <td>${esc(r.podsumowanie)}</td>
+        <td><button class="btn btn-danger btn-sm" onclick="usunRaport(${r.id})">Usuń</button></td>
+      </tr>
+    `).join("");
+  }
+
+  async function zmienStatus(id, nowyStatus) {
+    try {
+      await apiFetch(`/api/raporty/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nowyStatus, wymaga_interwencji: nowyStatus === "WSTRZYMANY" })
+      });
+      toast(`Zaktualizowano status raportu #${id} → ${nowyStatus}`, "ok");
+      odswiezRaportyIMapeFtth();
+    } catch (e) {
+      toast("Błąd aktualizacji statusu: " + e.message, "err");
+    }
+  }
+
+  async function usunRaport(id) {
+    try {
+      await apiFetch(`/api/raporty/${id}`, { method: "DELETE" });
+      toast(`Usunięto raport #${id}`, "ok");
+      odswiezRaportyIMapeFtth();
+    } catch (e) {
+      toast("Błąd usuwania: " + e.message, "err");
+    }
+  }
+
+  // --- BTSEARCH & STACJE BTS ---
+  async function zaladujRegionyBtsearch() {
+    if (regionyZaladowane) return;
+    try {
+      const data = await apiFetch("/api/bts/btsearch/regiony");
+      const sel = document.getElementById("selectRegion");
+      if (data.regiony && data.regiony.length) {
+        sel.innerHTML = data.regiony.map(r =>
+          `<option value="${esc(r.code)}" ${r.code === "MAZ" ? "selected" : ""}>${esc(r.name)} (${esc(r.code)})</option>`
+        ).join("");
+        regionyZaladowane = true;
+      }
+    } catch (_) {
+      // Zostaje domyślna opcja MAZ
+    }
+  }
+
+  async function odswiezBts() {
+    const op = document.getElementById("filtrOperator").value;
+    const tech = document.getElementById("filtrTech").value;
+    try {
+      const [geo, stats] = await Promise.all([
+        apiFetch(`/api/bts.geojson?operator=${encodeURIComponent(op)}&technologia=${encodeURIComponent(tech)}&limit=5000`),
+        apiFetch("/api/bts/statystyki")
+      ]);
+
+      document.getElementById("kpiBts").textContent = stats.razem || 0;
+      const box = document.getElementById("btsPodsumowanie");
+      if (!stats.razem) {
+        box.textContent = "Brak stacji w bazie — kliknij „Pobierz z BTSearch (widoczny obszar)” lub „Synchronizuj woj.”.";
+      } else {
+        box.innerHTML = stats.wg_operatora.map(o =>
+          `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #e2e8f0;">
+             <span><span class="dot" style="background:${OP_COLORS[o.operator] || '#64748b'};margin-right:6px;"></span><strong>${esc(o.operator)}</strong></span>
+             <span>${o.liczba} stacji</span>
+           </div>`
+        ).join("");
+      }
+
+      if (btsCluster) {
+        btsCluster.clearLayers();
+        const markers = [];
+        for (const f of (geo.features || [])) {
+          const [lon, lat] = f.geometry.coordinates;
+          const p = f.properties || {};
+          const col = OP_COLORS[p.operator] || "#64748b";
+          const icon = L.divIcon({
+            className: "",
+            html: `<div class="bts-pin" style="background:${col};"></div>`,
+            iconSize: [14, 14],
+            iconAnchor: [7, 7]
+          });
+          const m = L.marker([lat, lon], { icon }).bindPopup(
+            `<strong>${esc(p.operator)} • ${esc(p.bts_id)}</strong><br>` +
+            `Lokalizacja: ${esc(p.lokalizacja)}<br>` +
+            `Technologia: <b>${esc(p.technologia)}</b><br>` +
+            `Pasma: ${esc(p.pasma)}<br>` +
+            `<small>Źródło: ${esc(p.zrodlo)} (${lat.toFixed(5)}, ${lon.toFixed(5)})</small>`
+          );
+          markers.push(m);
+        }
+        if (typeof btsCluster.addLayers === "function") btsCluster.addLayers(markers);
+        else markers.forEach(m => m.addTo(btsCluster));
+      }
+    } catch (e) {
+      toast("Błąd ładowania stacji BTS: " + e.message, "err");
+    }
+  }
+
+  async function syncBtsearchBbox() {
+    if (!map) return;
+    const btn = document.getElementById("btnSyncBbox");
+    const b = map.getBounds();
+    btn.disabled = true;
+    toast("Pobieram aktualne stacje z btsearch.pl dla widocznego obszaru...", "info");
+    try {
+      const res = await apiFetch("/api/bts/btsearch/sync-bbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          min_lat: b.getSouth(),
+          min_lon: b.getWest(),
+          max_lat: b.getNorth(),
+          max_lon: b.getEast(),
+          limit: 500
+        })
+      });
+      toast(`BTSearch: pobrano ${res.pobrano_z_api}, dodano nowych: ${res.dodano_nowych}`, "ok");
+      odswiezBts();
+    } catch (e) {
+      toast("Błąd BTSearch bbox: " + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function syncBtsearchRegion() {
+    const kod = document.getElementById("selectRegion").value;
+    const btn = document.getElementById("btnSyncRegion");
+    btn.disabled = true;
+    toast(`Synchronizuję województwo ${kod} z btsearch.pl (może potrwać kilka sekund)...`, "info");
+    try {
+      const res = await apiFetch(`/api/bts/btsearch/sync-region?region=${encodeURIComponent(kod)}`, { method: "POST" });
+      toast(`Zsynchronizowano ${res.region}: +${res.dodano_nowych} stacji (${res.zrodlo})`, "ok");
+      odswiezBts();
+    } catch (e) {
+      toast("Błąd synchronizacji województwa: " + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function importujPlikBts() {
+    const inp = document.getElementById("plikBts");
+    if (!inp.files.length) return;
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    toast("Importuję plik BTS (KMZ/KML/CSV)...", "info");
+    try {
+      const res = await apiFetch("/api/bts/import", { method: "POST", body: fd });
+      toast(`Zaimportowano ${res.zaimportowano} stacji z ${res.plik}`, "ok");
+      odswiezBts();
+    } catch (e) {
+      toast("Błąd importu BTS: " + e.message, "err");
+    } finally {
+      inp.value = "";
+    }
+  }
+
+  async function wyczyscBts() {
+    try {
+      await apiFetch("/api/bts", { method: "DELETE" });
+      toast("Wyczyszczono warstwę stacji BTS.", "ok");
+      odswiezBts();
+    } catch (e) {
+      toast("Błąd czyszczenia BTS: " + e.message, "err");
+    }
+  }
+
+  // --- GENERATOR RAPORTU DZIENNEGO ---
+  async function generujRaportDzienny() {
+    const btn = document.getElementById("btnRaportDzienny");
+    const karta = document.getElementById("kartaRaportDzienny");
+    const box = document.getElementById("trescRaportuDziennego");
+    btn.disabled = true;
+    karta.style.display = "block";
+    box.textContent = "Generuję podsumowanie operacyjne na podstawie aktualnej bazy SQL...";
+    try {
+      const data = await apiFetch("/api/raport-dzienny", { method: "POST" });
+      box.textContent = data.raport;
+      toast("Raport dzienny gotowy!", "ok");
+    } catch (e) {
+      box.textContent = "Błąd generowania raportu: " + e.message;
+      toast("Błąd raportu: " + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function kopiujRaportDzienny() {
+    const txt = document.getElementById("trescRaportuDziennego").textContent;
+    navigator.clipboard.writeText(txt).then(() => toast("Skopiowano raport do schowka!", "ok"));
   }
 </script>
 </body>
