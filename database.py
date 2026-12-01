@@ -152,19 +152,17 @@ def aktualizuj_status_raportu(
     status: str,
     wymaga_interwencji: bool | None = None,
 ) -> bool:
-    import os
     import sqlite3
 
-    db_path = os.getenv("DB_NAME", "telco_ops.db")
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(_db_path()) as conn:
         if wymaga_interwencji is None:
             cur = conn.execute(
-                "UPDATE raporty_terenowe SET status = ? WHERE id = ?",
+                "UPDATE raporty SET status = ? WHERE id = ?",
                 (status, raport_id),
             )
         else:
             cur = conn.execute(
-                "UPDATE raporty_terenowe SET status = ?, wymaga_interwencji = ? WHERE id = ?",
+                "UPDATE raporty SET status = ?, wymaga_interwencji = ? WHERE id = ?",
                 (status, int(wymaga_interwencji), raport_id),
             )
         return cur.rowcount > 0

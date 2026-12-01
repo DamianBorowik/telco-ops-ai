@@ -1,5 +1,5 @@
 # TelcoOps AI 2.0 – System Wsparcia Projektowego FTTH (LLM + RAG + GIS)
-
+![CI Pytest](https://github.com/DamianBorowik/telco-ops-ai/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-REST%20API-009688?logo=fastapi&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Google%20Gemini-3.5%20Flash%20Lite-4285F4?logo=google&logoColor=white)
@@ -8,6 +8,8 @@
 Aplikacja full-stack automatyzująca obieg dokumentacji terenowej, wyszukiwanie norm technicznych oraz raportowanie postępu prac w projektach budowy sieci światłowodowych (FTTH).
 
 ## Kluczowe funkcje
+* **Integracja na żywo z BTSearch API v2 & UKE:** Interaktywna mapa stacji bazowych (Orange, T-Mobile, Play, Plus) z klastrowaniem `Leaflet.markercluster`, pobieraniem stacji dla widocznego obszaru (`bbox`), synchronizacją całych województw (KMZ) oraz wyszukiwaniem stacji w promieniu przez Agenta AI.
+* **Pełny CRUD i raportowanie dzienne:** Zmiana statusów prac w czasie rzeczywistym (`PATCH /api/raporty/{id}`), automatyczny generator raportu dziennego dla kierownika projektu oraz pipeline CI w **GitHub Actions**.
 * **Ekstrakcja danych z dokumentów (Structured Outputs):** Przetwarzanie luźnych notatek terenowych, plików PDF oraz paczek CSV (batch) do ustrukturyzowanego schematu Pydantic/JSON z użyciem Google Gemini API (`gemini-3.5-flash-lite`).
 * **Geokodowanie i eksport GIS:** Automatyczna zamiana adresów na współrzędne WGS84 przez OpenStreetMap (Nominatim), wizualizacja na interaktywnej mapie **Leaflet.js** oraz eksport warstwy `.geojson` (gotowej dla **QGIS**) i raportów `.csv`.
 * **Baza wiedzy RAG z deduplikacją SHA-256:** Indeksowanie procedur i norm (PDF/TXT), generowanie 768-wymiarowych embeddingów (`gemini-embedding-001`), wyszukiwanie semantyczne (Cosine Similarity z progiem odcięcia 0.45) i cytowanie źródeł.

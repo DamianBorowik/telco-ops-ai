@@ -97,6 +97,26 @@ def parsuj_wspolrzedna(val: str) -> float | None:
     s = str(val).strip().upper().replace(",", ".")
     if not s:
         return None
+
+    m = re.match(r"^(\d{1,3})([NSEW])(\d{2})(\d{2}(?:\.\d+)?)$", s)
+    if m:
+        deg, hemi, mins, secs = int(m.group(1)), m.group(2), int(m.group(3)), float(m.group(4))
+        dec = deg + mins / 60.0 + secs / 3600.0
+        return -dec if hemi in ("S", "W") else dec
+
+    m2 = re.match(r"^(\d{1,3})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)[\"\s]*([NSEW])$", s)
+    if m2:
+        deg, mins, secs, hemi = int(m2.group(1)), int(m2.group(2)), float(m2.group(3)), m2.group(4)
+        dec = deg + mins / 60.0 + secs / 3600.0
+        return -dec if hemi in ("S", "W") else dec
+
+    try:
+        return float(s)
+    except ValueError:
+        return None
+    s = str(val).strip().upper().replace(",", ".")
+    if not s:
+        return None
     try:
         return float(s)
     except ValueError:
@@ -361,7 +381,7 @@ def importuj_bts_kmz_lub_kml(zawartosc: bytes, nazwa_pliku: str) -> int:
 
     def _walk(el: ET.Element, ctx: str) -> None:
         tag = _tag(el)
-        if tag in ("Folder", "Document"):
+        if tag.lower() in ("kml", "folder", "document"):
             name_el = next((c for c in el if _tag(c) == "name"), None)
             new_ctx = f"{ctx} {name_el.text}" if (name_el is not None and name_el.text) else ctx
             for child in el:

@@ -111,7 +111,9 @@ def test_api_endpoints(test_db):
 
     r_del = client.delete("/api/raporty/9999")
     assert r_del.status_code == 404
-    def test_bts_parsers_and_radius(tmp_path, monkeypatch):
+
+
+def test_bts_parsers_and_radius(tmp_path, monkeypatch):
     import bts_tools
 
     monkeypatch.setenv("DB_NAME", str(tmp_path / "test_bts.db"))
@@ -153,8 +155,9 @@ def test_patch_raport_status_and_bts_geojson(tmp_path, monkeypatch):
 
     db_file = str(tmp_path / "test_api_v2.db")
     monkeypatch.setenv("DB_NAME", db_file)
-    if hasattr(database, "DB_NAME"):
-        monkeypatch.setattr(database, "DB_NAME", db_file)
+    for attr in ("DB_NAME", "DB_PATH", "DB_FILE", "DATABASE_PATH"):
+        if hasattr(database, attr):
+            monkeypatch.setattr(database, attr, db_file)
     database.init_db()
     bts_tools.init_bts_db()
 
