@@ -349,6 +349,8 @@ def synchronizuj_btsearch_bbox(
                 f"{BTSEARCH_API_V2}/locations",
                 params={"bbox": bbox_str, "hasStations": "true", "limit": limit},
             )
+            if r_loc.status_code in (403, 429):
+                raise RuntimeError(f"BTSearch chwilowo ograniczył zapytania (HTTP {r_loc.status_code} - Cloudflare). Odczekaj kilka sekund i spróbuj ponownie.")
             if r_loc.status_code != 200:
                 continue
             locs = r_loc.json().get("data", [])
