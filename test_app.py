@@ -111,3 +111,60 @@ def test_api_endpoints(test_db):
 
     r_del = client.delete("/api/raporty/9999")
     assert r_del.status_code == 404
+    def test_bts_parsers_and_radius(tmp_path, monkeypatch):
+    import bts_tools
+
+    monkeypatch.setenv("DB_NAME", str(tmp_path / "test_bts.db"))
+    bts_tools.init_bts_db()
+
+    lat = bts_tools.parsuj_wspolrzedna("52N1347")
+    lon = bts_tools.parsuj_wspolrzedna("21E0044")
+    assert lat is not None and 52.22 < lat < 52.24
+    assert lon is not None and 21.01 < lon < 21.02
+
+    csv_data = (
+        "Operator;Technologia;Pasma;Lokalizacja;Miasto;Szerokość;Długość\n"
+        "P4 (Play);5G LTE;3500 2600;ul. Kondratowicza 25;Warszawa;52N1730;21E0246\n"
+    ).encode("utf-8")
+    assert bts_tools.importuj_bts_csv(csv_data) == 1
+
+    kml_data = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <kml xmlns="http://www.opengis.net/kml/2.2">
+      <Document><Folder><name>Orange 5G 3500</name>
+        <Placemark>
+          <name>WAW-OR-999</name>
+          <description>Warszawa, ul. Trocka 10 LTE 2100</description>
+          <Point><coordinates>21.0558,52.2756,0</coordinates></Point>
+        </Placemark>
+      </Folder></Document>
+    </kml>"""
+    assert bts_tools.importuj_bts_kmz_lub_kml(kml_data, "test.kml") == 1
+
+    stacje = bts_tools.znajdz_bts_w_promieniu(52.2917, 21.0461, promien_m=3000)
+    assert len(stacje) == 2
+    assert stacje[0]["operator"] == "Play"
+
+
+def test_patch_raport_status_and_bts_geojson(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api
+    import bts_tools
+    import database
+
+    db_file = str(tmp_path / "test_api_v2.db")
+    monkeypatch.setenv("DB_NAME", db_file)
+    if hasattr(database, "DB_NAME"):
+        monkeypatch.setattr(database, "DB_NAME", db_file)
+    database.init_db()
+    bts_tools.init_bts_db()
+
+    client = TestClient(api.app)
+
+    assert client.post("/api/bts/demo").status_code == 200
+    geo = client.get("/api/bts.geojson?operator=Orange").json()
+    assert geo["type"] == "FeatureCollection"
+    assert len(geo["features"]) >= 1
+    assert all(f["properties"]["operator"] == "Orange" for f in geo["features"])
+
+    res_404 = client.patch("/api/raporty/999999", json={"status": "ZAKONCZONY"})
+    assert res_404.status_code == 404
