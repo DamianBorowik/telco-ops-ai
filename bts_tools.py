@@ -145,9 +145,21 @@ def _zapisz_stacje_batch(rekordy: list[tuple]) -> int:
         przed = conn.execute("SELECT COUNT(*) FROM stacje_bts").fetchone()[0]
         conn.executemany(
             """
-            INSERT OR IGNORE INTO stacje_bts
+            INSERT INTO stacje_bts
             (bts_id, operator, technologia, pasma, lokalizacja, miasto, lat, lon, zrodlo)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(bts_id, operator, lat, lon) DO UPDATE SET
+                technologia = CASE
+                    WHEN excluded.pasma != 'bd.' OR stacje_bts.pasma = 'bd.' THEN excluded.technologia
+                    ELSE stacje_bts.technologia
+                END,
+                pasma = CASE
+                    WHEN excluded.pasma != 'bd.' THEN excluded.pasma
+                    ELSE stacje_bts.pasma
+                END,
+                lokalizacja = excluded.lokalizacja,
+                miasto = excluded.miasto,
+                zrodlo = excluded.zrodlo
             """,
             rekordy,
         )
@@ -204,13 +216,44 @@ def pobierz_regiony_btsearch() -> list[dict]:
     return sorted(regiony.values(), key=lambda x: x["name"])
 
 
+def _pobierz_komorki_dla_stacji(
+    client: httpx.Client,
+    station_ids: list[int],
+) -> dict[int, list[dict]]:
+    unikalne = sorted({int(sid) for sid in station_ids if sid is not None})
+    komorki_mapa: dict[int, list[dict]] = {}
+    if not unikalne:
+        return komorki_mapa
+
+    for i in range(0, len(unikalne), 40):
+        chunk = unikalne[i : i + 40]
+        r = client.get(
+            f"{BTSEARCH_API_V2}/cells",
+            params={"stationIds": ",".join(str(x) for x in chunk), "include": "band", "limit": 1000},
+        )
+        if r.status_code != 200:
+            params_list = [("stationIds", str(x)) for x in chunk] + [("include", "band"), ("limit", "1000")]
+            r = client.get(f"{BTSEARCH_API_V2}/cells", params=params_list)
+        if r.status_code != 200:
+            continue
+        for cell in r.json().get("data", []):
+            sid = cell.get("stationId")
+            if sid is not None:
+                komorki_mapa.setdefault(int(sid), []).append(cell)
+    return komorki_mapa
+
+
 def _wyciagnij_rekordy_z_api_v2(
     stacje: list[dict],
     lokalizacje_mapa: dict[int, dict],
     op_map: dict[int, str],
     zrodlo: str = "BTSEARCH_API",
+    komorki_mapa: dict[int, list[dict]] | None = None,
 ) -> list[tuple]:
+    rat_map = {"nr": "5G", "5g": "5G", "lte": "LTE", "umts": "UMTS", "gsm": "GSM"}
+    komorki_mapa = komorki_mapa or {}
     rekordy: list[tuple] = []
+
     for st in stacje:
         loc = st.get("location") or lokalizacje_mapa.get(st.get("locationId"))
         if not loc:
@@ -226,17 +269,43 @@ def _wyciagnij_rekordy_z_api_v2(
         else:
             operator = op_map.get(st.get("operatorId"), "Inny")
 
-        cells = st.get("cells") or []
-        meta_txt_parts = [str(st.get("status") or ""), str(st.get("notes") or "")]
+        st_id = st.get("id")
+        host_id = st.get("hostStationId")
+        cells = list(st.get("cells") or [])
+        if st_id in komorki_mapa:
+            cells.extend(komorki_mapa[st_id])
+        if not cells and host_id in komorki_mapa:
+            cells.extend(komorki_mapa[host_id])
+
+        tech_set: set[str] = set()
+        pasma_mhz: set[int] = set()
+        meta_parts = [str(st.get("status") or ""), str(st.get("notes") or "")]
+
         for cell in cells:
-            if isinstance(cell, dict):
-                meta_txt_parts.append(str(cell.get("rat") or ""))
-                band = cell.get("band")
-                if isinstance(band, dict):
-                    meta_txt_parts.append(str(band.get("value") or band.get("label") or ""))
+            if not isinstance(cell, dict):
+                continue
+            r_val = str(cell.get("rat") or "").lower().strip()
+            if r_val in rat_map:
+                tech_set.add(rat_map[r_val])
+            band = cell.get("band")
+            if isinstance(band, dict):
+                b_rat = str(band.get("rat") or "").lower().strip()
+                if b_rat in rat_map:
+                    tech_set.add(rat_map[b_rat])
+                mhz = band.get("labelMhz")
+                if isinstance(mhz, (int, float)) and mhz > 0:
+                    pasma_mhz.add(int(mhz))
                 else:
-                    meta_txt_parts.append(str(band or ""))
-        meta_txt = " ".join(meta_txt_parts)
+                    meta_parts.append(str(band.get("name") or band.get("value") or ""))
+
+        meta_txt = " ".join(meta_parts)
+        tech_ordered = [t for t in ("5G", "LTE", "UMTS", "GSM") if t in tech_set]
+        technologia = ", ".join(tech_ordered) if tech_ordered else wykryj_technologie(meta_txt)
+        pasma = (
+            ", ".join(f"{m} MHz" for m in sorted(pasma_mhz, reverse=True))
+            if pasma_mhz
+            else wykryj_pasma(meta_txt)
+        )
 
         bts_id = str(st.get("siteId") or st.get("id") or "BTS")[:40]
         miasto = str(loc.get("city") or "")[:80]
@@ -246,8 +315,8 @@ def _wyciagnij_rekordy_z_api_v2(
         rekordy.append((
             bts_id,
             operator,
-            wykryj_technologie(meta_txt),
-            wykryj_pasma(meta_txt),
+            technologia,
+            pasma,
             lokalizacja[:180],
             miasto,
             round(float(lat), 6),
@@ -264,10 +333,9 @@ def synchronizuj_btsearch_bbox(
     max_lon: float,
     limit: int = 500,
 ) -> dict:
-    """Pobiera na żywo prawdziwe stacje z BTSearch API v2 dla zadanego obszaru (bbox)."""
-    with httpx.Client(timeout=25.0, headers=HTTP_HEADERS, follow_redirects=True) as c:
+    """Pobiera na zywo stacje oraz ich komorki/pasma (5G/LTE/UMTS/GSM) z BTSearch API v2."""
+    with httpx.Client(timeout=30.0, headers=HTTP_HEADERS, follow_redirects=True) as c:
         op_map = pobierz_operatorow_btsearch(c)
-        # Obsługa obu konwencji bbox (lon,lat,lon,lat oraz lat,lon,lat,lon)
         bbox_warianty = [
             f"{min_lon:.5f},{min_lat:.5f},{max_lon:.5f},{max_lat:.5f}",
             f"{min_lat:.5f},{min_lon:.5f},{max_lat:.5f},{max_lon:.5f}",
@@ -298,7 +366,17 @@ def synchronizuj_btsearch_bbox(
                 stacje = r_st.json().get("data", [])
             break
 
-    rekordy = _wyciagnij_rekordy_z_api_v2(stacje, lokalizacje_mapa, op_map, zrodlo="BTSEARCH_API")
+        station_ids = []
+        for st in stacje:
+            if st.get("id") is not None:
+                station_ids.append(st["id"])
+            if st.get("hostStationId") is not None:
+                station_ids.append(st["hostStationId"])
+        komorki_mapa = _pobierz_komorki_dla_stacji(c, station_ids)
+
+    rekordy = _wyciagnij_rekordy_z_api_v2(
+        stacje, lokalizacje_mapa, op_map, zrodlo="BTSEARCH_API", komorki_mapa=komorki_mapa
+    )
     dodano = _zapisz_stacje_batch(rekordy)
     return {
         "zrodlo": "btsearch.pl/api/v2",
@@ -309,12 +387,12 @@ def synchronizuj_btsearch_bbox(
 
 
 def synchronizuj_btsearch_region(kod_regionu: str = "MAZ", limit_api: int = 800) -> dict:
-    """Pobiera aktualną paczkę KMZ z BTSearch dla województwa (z fallbackiem do API v2)."""
+    """Pobiera aktualna paczke KMZ z BTSearch dla wojewodztwa (z fallbackiem do API v2 + pasma)."""
     kod = kod_regionu.strip().upper()
     regiony = pobierz_regiony_btsearch()
     wybrany = next((r for r in regiony if r["code"].upper() == kod), None)
     if not wybrany:
-        raise ValueError(f"Nieznany kod województwa w BTSearch: {kod}")
+        raise ValueError(f"Nieznany kod wojewodztwa w BTSearch: {kod}")
 
     filename = wybrany["filename"]
     kmz_urls = [
@@ -337,7 +415,6 @@ def synchronizuj_btsearch_region(kod_regionu: str = "MAZ", limit_api: int = 800)
             except Exception:
                 continue
 
-        # Fallback: bezpośrednie pobranie stacji regionu z API v2
         op_map = pobierz_operatorow_btsearch(c)
         reg_id = wybrany["region_id"]
         r_loc = c.get(
@@ -351,7 +428,13 @@ def synchronizuj_btsearch_region(kod_regionu: str = "MAZ", limit_api: int = 800)
         locs = r_loc.json().get("data", []) if r_loc.status_code == 200 else []
         stacje = r_st.json().get("data", []) if r_st.status_code == 200 else []
         lok_map = {l["id"]: l for l in locs if "id" in l}
-        rekordy = _wyciagnij_rekordy_z_api_v2(stacje, lok_map, op_map, zrodlo="BTSEARCH_API")
+        station_ids = [st["id"] for st in stacje if st.get("id") is not None] + [
+            st["hostStationId"] for st in stacje if st.get("hostStationId") is not None
+        ]
+        komorki_mapa = _pobierz_komorki_dla_stacji(c, station_ids)
+        rekordy = _wyciagnij_rekordy_z_api_v2(
+            stacje, lok_map, op_map, zrodlo="BTSEARCH_API", komorki_mapa=komorki_mapa
+        )
         dodano = _zapisz_stacje_batch(rekordy)
         return {
             "zrodlo": f"BTSEARCH_API_V2 (regionId={reg_id})",
