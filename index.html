@@ -866,7 +866,11 @@
         <td>#${r.id}</td>
         <td><strong>${esc(r.kod_projektu)}</strong></td>
         <td>${esc(r.lokalizacja)}</td>
-        <td>${esc(r.dlugosc_kabla_m)} m (${esc(r.typ_kabla)})</td>
+        <td>${
+          (Array.isArray(r.urzadzenia) && r.urzadzenia.length)
+            ? r.urzadzenia.map(u => `<div style="font-size:12px;margin-bottom:2px;"><b>${esc(u.typ)}</b> ${u.model && u.model !== "NIE_OKRESLONO" ? esc(u.model) : ""} ×${esc(u.ilosc || 1)} <span style="color:#475569;">[${esc(u.akcja)}]</span>${u.numer_seryjny && u.numer_seryjny !== "BRAK" ? ` <small>SN:${esc(u.numer_seryjny)}</small>` : ""}</div>`).join("")
+            : ""
+        }${Number(r.dlugosc_kabla_m || 0) > 0 ? `<div style="font-size:12px;">Kabel: ${esc(r.dlugosc_kabla_m)} m (${esc(r.typ_kabla)})</div>` : (!r.urzadzenia || !r.urzadzenia.length ? "-" : "")}</td>
         <td>
           <select class="status-select" onchange="zmienStatus(${r.id}, this.value)">
             <option value="W_TOKU" ${r.status === "W_TOKU" ? "selected" : ""}>W_TOKU</option>

@@ -29,22 +29,51 @@ def get_client() -> genai.Client:
     return _client
 
 
+class UrzadzenieTerenowe(BaseModel):
+    typ: str = Field(
+        description="Typ urządzenia, np. RRU, BBU, SFP (wkładka), PROSTOWNIK, AKUMULATOR, ANTENA, RADIOLINIA, ROUTER, SWITCH, ZASILACZ, KABEL."
+    )
+    model: str = Field(
+        default="NIE_OKRESLONO",
+        description="Model/producent/parametry, np. Huawei RRU5509, Eltek Flatpack2, SFP+ 10G 1310nm. Jeśli brak: NIE_OKRESLONO."
+    )
+    ilosc: int = Field(default=1, description="Liczba sztuk. Jeśli nie podano: 1.")
+    numer_seryjny: str = Field(
+        default="BRAK",
+        description="Numer seryjny (SN/S/N) jeśli podano w notatce, inaczej: BRAK."
+    )
+    akcja: Literal["MONTAZ", "WYMIANA", "DEMONTAZ", "AWARIA", "KONFIGURACJA", "PRZEGLAD", "INNE"] = Field(
+        default="INNE",
+        description="Wykonana czynność lub stan urządzenia."
+    )
+
+
 class RaportTerenowy(BaseModel):
     kod_projektu: str = Field(
-        description="Oznaczenie projektu/trasy, np. WAW-FTTH-01. Jeśli brak: BRAK."
+        description="Oznaczenie stacji BTS lub projektu, np. WAW-104, WAW-FTTH-01. Jeśli brak: BRAK."
+    )
+    kategoria_prac: Literal["SPRZET_BTS", "ZASILANIE", "ANTENY", "TRANSMISJA", "FTTH_KABEL", "INNE"] = Field(
+        default="INNE",
+        description="Główna kategoria zgłoszenia na podstawie opisu."
     )
     lokalizacja: str = Field(
-        description="Dokładna ulica i miasto/dzielnica do geokodowania, np. 'ul. Zbójnogórska, Warszawa'."
+        description="Dokładna ulica i miasto/dzielnica do geokodowania, np. 'ul. Radzymińska 116, Warszawa'."
     )
     dlugosc_kabla_m: float = Field(
-        description="Długość kabla w metrach. Jeśli nie podano: 0."
+        default=0.0,
+        description="Długość kabla w metrach (tylko jeśli dotyczy prac kablowych). Jeśli nie podano: 0."
     )
     typ_kabla: str = Field(
-        description="Np. 24J, 48J, 96J, mikrokanalizacja. Jeśli brak: NIE_OKRESLONO."
+        default="NIE_DOTYCZY",
+        description="Np. 24J, 48J, światłowód, kabel zasilający. Jeśli raport dotyczy wyłącznie sprzętu: NIE_DOTYCZY."
+    )
+    urzadzenia: list[UrzadzenieTerenowe] = Field(
+        default_factory=list,
+        description="Lista wszystkich urządzeń wykrytych w notatce (RRU, BBU, wkładki SFP, prostowniki, anteny, akumulatory, radiolinie itp.)."
     )
     status: Literal["W_TOKU", "ZAKONCZONY", "WSTRZYMANY"]
     wymaga_interwencji: bool = Field(
-        description="True przy kolizji, braku zgody właściciela lub awarii."
+        description="True przy awarii, kolizji, braku dostępu, brakujących częściach lub potrzebie eskalacji."
     )
     podsumowanie: str = Field(
         description="Jedno zwięzłe zdanie techniczne podsumowujące wpis."
@@ -59,8 +88,11 @@ def wyciagnij_tekst_z_pdf(zawartosc_bajty: bytes) -> str:
 
 def parsuj_dokument(tekst: str) -> dict:
     prompt = (
-        "Jesteś inżynierem wsparcia projektowego sieci światłowodowych. "
-        "Wyciągnij dane strukturalne z poniższego raportu. Nie zmyślaj faktów. "
+        "Jesteś inżynierem utrzymania ruchu (utrzymanie stacji bazowych BTS i sieci światłowodowych FTTH). "
+        "Wyciągnij wszystkie dane strukturalne z poniższej notatki terenowej. Nie zmyślaj faktów. "
+        "Rozpoznawaj każdy sprzęt telekomunikacyjny ze stacji bazowej: RRU, BBU, wkładki optyczne (SFP/SFP+/QSFP), "
+        "prostowniki, siłownie, akumulatory, anteny sektorowe/radioliniowe, ODU/IDU, switche, routery, zasilacze oraz kable. "
+        "Każde urządzenie z notatki wpisz jako osobny element na liście 'urzadzenia'. "
         "W polu lokalizacja podaj czystą nazwę ulicy i miejscowości (gotową do wyszukania na mapie).\n\n"
         f"Treść:\n{tekst}"
     )
@@ -70,7 +102,6 @@ def parsuj_dokument(tekst: str) -> dict:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=RaportTerenowy,
-            
         ),
     )
     if response.parsed is not None:

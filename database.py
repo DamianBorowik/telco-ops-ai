@@ -13,12 +13,14 @@ def init_db():
             CREATE TABLE IF NOT EXISTS raporty (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 kod_projektu TEXT NOT NULL,
+                kategoria_prac TEXT NOT NULL DEFAULT 'FTTH_KABEL',
                 lokalizacja TEXT NOT NULL,
                 lat REAL NOT NULL,
                 lon REAL NOT NULL,
                 geokodowanie_ok INTEGER NOT NULL DEFAULT 1,
-                dlugosc_kabla_m REAL NOT NULL,
-                typ_kabla TEXT NOT NULL,
+                dlugosc_kabla_m REAL NOT NULL DEFAULT 0,
+                typ_kabla TEXT NOT NULL DEFAULT 'NIE_DOTYCZY',
+                urzadzenia_json TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL,
                 wymaga_interwencji INTEGER NOT NULL,
                 podsumowanie TEXT NOT NULL,
@@ -26,6 +28,13 @@ def init_db():
                 utworzono TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Bezpieczna migracja dla istniejących baz telco_ops.db
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(raporty)").fetchall()}
+        if "kategoria_prac" not in cols:
+            conn.execute("ALTER TABLE raporty ADD COLUMN kategoria_prac TEXT NOT NULL DEFAULT 'FTTH_KABEL'")
+        if "urzadzenia_json" not in cols:
+            conn.execute("ALTER TABLE raporty ADD COLUMN urzadzenia_json TEXT NOT NULL DEFAULT '[]'")
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS baza_wiedzy (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,24 +48,28 @@ def init_db():
 
 
 def zapisz_raport(dane: dict, surowy_tekst: str) -> int:
+    urzadzenia = dane.get("urzadzenia") or []
+    urzadzenia_json = json.dumps(urzadzenia, ensure_ascii=False)
     with sqlite3.connect(_db_path()) as conn:
         cursor = conn.execute(
             """
             INSERT INTO raporty (
-                kod_projektu, lokalizacja, lat, lon, geokodowanie_ok,
-                dlugosc_kabla_m, typ_kabla, status, wymaga_interwencji,
+                kod_projektu, kategoria_prac, lokalizacja, lat, lon, geokodowanie_ok,
+                dlugosc_kabla_m, typ_kabla, urzadzenia_json, status, wymaga_interwencji,
                 podsumowanie, surowy_tekst
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dane["kod_projektu"],
+                dane.get("kategoria_prac", "FTTH_KABEL"),
                 dane["lokalizacja"],
                 dane["lat"],
                 dane["lon"],
                 int(dane["geokodowanie_ok"]),
-                dane["dlugosc_kabla_m"],
-                dane["typ_kabla"],
+                float(dane.get("dlugosc_kabla_m", 0) or 0),
+                dane.get("typ_kabla", "NIE_DOTYCZY"),
+                urzadzenia_json,
                 dane["status"],
                 int(dane["wymaga_interwencji"]),
                 dane["podsumowanie"],
@@ -75,7 +88,15 @@ def pobierz_raporty(status: str | None = None) -> list[dict]:
             ).fetchall()
         else:
             rows = conn.execute("SELECT * FROM raporty ORDER BY id DESC").fetchall()
-        return [dict(row) for row in rows]
+        wynik = []
+        for row in rows:
+            d = dict(row)
+            try:
+                d["urzadzenia"] = json.loads(d.get("urzadzenia_json") or "[]")
+            except Exception:
+                d["urzadzenia"] = []
+            wynik.append(d)
+        return wynik
 
 
 def usun_raport(raport_id: int) -> bool:
