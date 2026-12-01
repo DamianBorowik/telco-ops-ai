@@ -577,7 +577,7 @@
   function inicjalizujMape() {
     if (map) return;
     map = L.map("map").setView([52.275, 21.055], 12);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap | Stacje: <a href="https://btsearch.pl" target="_blank">BTSearch.pl</a>'
     }).addTo(map);
